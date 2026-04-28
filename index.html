@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0d0d0f">
+<title>Climb Profil</title>
+<style>
+:root{--bg:#0d0d0f;--surface:#18181c;--border:#2a2a30;--text:#f0ede8;--muted:#7a7870;--accent:#e8c547;--red:#e85447;--green:#47c47a;--blue:#4799e8}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;background:var(--bg);color:var(--text);font-family:'DM Mono','Courier New',monospace;overflow:hidden}
+#app{display:flex;flex-direction:column;height:100dvh;padding:12px 12px 20px;gap:10px}
+
+#header{display:flex;justify-content:space-between;align-items:center}
+#route-name{font-size:10px;letter-spacing:.12em;color:var(--muted);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:80%}
+#gps-dot{width:8px;height:8px;border-radius:50%;background:var(--muted);flex-shrink:0;transition:background .3s}
+#gps-dot.active{background:var(--green);animation:pulse 1.5s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+
+#upload-screen{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px}
+#drop-zone{border:1.5px dashed var(--border);border-radius:12px;padding:32px 24px;text-align:center;cursor:pointer;color:var(--muted);font-size:13px;width:100%;transition:border-color .2s}
+#drop-zone:hover,#drop-zone.over{border-color:var(--accent);color:var(--accent)}
+#drop-zone .icon{font-size:36px;margin-bottom:12px}
+#drop-zone .title{color:var(--text);font-size:14px;margin-bottom:4px}
+
+#main{flex:1;display:none;flex-direction:column;gap:10px}
+
+#progress-bar{height:2px;background:var(--border);border-radius:2px;overflow:hidden}
+#progress-fill{height:100%;background:var(--accent);width:0%;transition:width .5s}
+
+#profile-wrap{flex:1;position:relative;background:var(--surface);border:1px solid var(--border);border-radius:8px;overflow:hidden;min-height:120px}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+
+#climb-badge{position:absolute;top:8px;right:8px;background:rgba(13,13,15,.9);border:1px solid var(--accent);border-radius:6px;padding:6px 10px;font-size:10px;display:none}
+#climb-badge.visible{display:block}
+#climb-badge .cb-title{color:var(--accent);font-size:9px;letter-spacing:.1em;margin-bottom:3px}
+#climb-badge .cb-val{color:var(--text);font-size:12px}
+
+#next-climb{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 12px;font-size:10px;color:var(--muted);letter-spacing:.05em;display:none}
+#next-climb.visible{display:block}
+#next-climb span{color:var(--accent)}
+
+#metrics{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.metric{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:10px 10px 8px}
+.metric .lbl{font-size:9px;letter-spacing:.1em;color:var(--muted);text-transform:uppercase;margin-bottom:4px}
+.metric .val{font-size:20px;font-weight:500;line-height:1}
+.metric .unt{font-size:10px;color:var(--muted);margin-left:1px}
+.ay .val{color:var(--accent)}
+.ag .val{color:var(--green)}
+.ab .val{color:var(--blue)}
+
+#bottom{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.metric.sm .val{font-size:16px}
+
+#gps-btn{background:var(--surface);border:1px solid var(--border);border-radius:8px;color:var(--text);font-family:inherit;font-size:11px;letter-spacing:.08em;padding:10px;cursor:pointer;text-transform:uppercase;transition:border-color .2s,color .2s;touch-action:manipulation}
+#gps-btn.on{border-color:var(--green);color:var(--green)}
+#gps-btn.err{border-color:var(--red);color:var(--red)}
+
+#load-another{background:transparent;border:none;color:var(--muted);font-family:inherit;font-size:10px;letter-spacing:.08em;text-transform:uppercase;cursor:pointer;padding:4px;text-align:center;width:100%}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="header">
+    <div id="route-name">Climb Profil</div>
+    <div id="gps-dot"></div>
+  </div>
+
+  <!-- Upload screen -->
+  <div id="upload-screen">
+    <div id="drop-zone" onclick="document.getElementById('gpx-input').click()">
+      <div class="icon">🗺</div>
+      <div class="title">Nahrát GPX trasu</div>
+      <div>z Mapy.cz · klepni nebo přetáhni</div>
+    </div>
+    <input type="file" id="gpx-input" accept=".gpx" style="display:none">
+  </div>
+
+  <!-- Main screen -->
+  <div id="main">
+    <div id="progress-bar"><div id="progress-fill"></div></div>
+
+    <div id="profile-wrap">
+      <canvas id="cv"></canvas>
+      <div id="climb-badge">
+        <div class="cb-title">▲ stoupání</div>
+        <div class="cb-val" id="cb-text">—</div>
+      </div>
+    </div>
+
+    <div id="next-climb"></div>
+
+    <div id="metrics">
+      <div class="metric ay">
+        <div class="lbl">Sklon</div>
+        <div class="val" id="m-grade">—<span class="unt">%</span></div>
+      </div>
+      <div class="metric ag">
+        <div class="lbl">Výška</div>
+        <div class="val" id="m-ele">—<span class="unt">m</span></div>
+      </div>
+      <div class="metric ab">
+        <div class="lbl">Ujetó</div>
+        <div class="val" id="m-done">—<span class="unt">km</span></div>
+      </div>
+    </div>
+
+    <div id="bottom">
+      <div class="metric sm">
+        <div class="lbl">Do kopce</div>
+        <div class="val" id="m-gain">—<span class="unt">m</span></div>
+      </div>
+      <div class="metric sm">
+        <div class="lbl">Do vrch.</div>
+        <div class="val" id="m-peak">—<span class="unt">km</span></div>
+      </div>
+      <div class="metric sm">
+        <div class="lbl">Zbývá</div>
+        <div class="val" id="m-left">—<span class="unt">km</span></div>
+      </div>
+    </div>
+
+    <button id="gps-btn" onclick="toggleGPS()">▶ Spustit GPS</button>
+    <button id="load-another" onclick="loadAnother()">↩ načíst jinou trasu</button>
+  </div>
+</div>
+
+<script>
+// ── State ──
+let LATS=[],LONS=[],ELES=[],DISTS=[],CLIMBS=[],TOTAL=0,N=0;
+let curIdx=0,gpsOn=false,watchId=null;
+
+// ── Canvas ──
+const cv=document.getElementById('cv');
+const ctx=cv.getContext('2d');
+
+// ── GPX Parser ──
+document.getElementById('gpx-input').addEventListener('change',e=>{
+  const f=e.target.files[0];
+  if(f) readGPX(f);
+  e.target.value='';
+});
+
+const dz=document.getElementById('drop-zone');
+dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('over')});
+dz.addEventListener('dragleave',()=>dz.classList.remove('over'));
+dz.addEventListener('drop',e=>{
+  e.preventDefault();dz.classList.remove('over');
+  const f=e.dataTransfer.files[0];
+  if(f) readGPX(f);
+});
+
+function readGPX(file){
+  const r=new FileReader();
+  r.onload=e=>parseGPX(e.target.result,file.name);
+  r.readAsText(file);
+}
+
+function parseGPX(xml,fname){
+  const doc=new DOMParser().parseFromString(xml,'application/xml');
+  const ns='http://www.topografix.com/GPX/1/1';
+
+  // Try trkpt first, then rtept
+  let points=Array.from(doc.getElementsByTagNameNS(ns,'trkpt'));
+  if(!points.length) points=Array.from(doc.getElementsByTagNameNS(ns,'rtept'));
+  if(!points.length) points=Array.from(doc.querySelectorAll('trkpt,rtept'));
+
+  if(!points.length){
+    alert('GPX soubor neobsahuje trasu. Zkus exportovat jako Track.');
+    return;
+  }
+
+  const coords=points.map(p=>{
+    const eleEl=p.getElementsByTagNameNS(ns,'ele')[0]||p.querySelector('ele');
+    return{
+      lat:parseFloat(p.getAttribute('lat')),
+      lon:parseFloat(p.getAttribute('lon')),
+      ele:eleEl?parseFloat(eleEl.textContent):0
+    };
+  }).filter(p=>!isNaN(p.lat)&&!isNaN(p.lon));
+
+  if(coords.length<2){alert('GPX má málo bodů.');return;}
+
+  // Build with distances
+  let d=0;
+  const full=coords.map((p,i)=>{
+    if(i>0) d+=hav(coords[i-1].lat,coords[i-1].lon,p.lat,p.lon);
+    return{...p,dist:Math.round(d)};
+  });
+
+  // Downsample to ~400 pts
+  const step=Math.max(1,Math.floor(full.length/400));
+  const sampled=[...full.filter((_,i)=>i%step===0)];
+  if(sampled[sampled.length-1]!==full[full.length-1]) sampled.push(full[full.length-1]);
+
+  LATS=sampled.map(p=>p.lat);
+  LONS=sampled.map(p=>p.lon);
+  ELES=sampled.map(p=>p.ele);
+  DISTS=sampled.map(p=>p.dist);
+  TOTAL=DISTS[DISTS.length-1];
+  N=sampled.length;
+
+  // Detect climbs on full data
+  CLIMBS=detectClimbs(full);
+
+  curIdx=0;
+  const name=fname.replace('.gpx','').replace(/_/g,' ').toUpperCase();
+  document.getElementById('route-name').textContent=name;
+  document.getElementById('upload-screen').style.display='none';
+  document.getElementById('main').style.display='flex';
+  document.getElementById('main').style.flexDirection='column';
+
+  setTimeout(()=>{resize();updateMetrics(0);},50);
+}
+
+function detectClimbs(pts){
+  const climbs=[];
+  let inClimb=false,startI=0;
+  for(let i=1;i<pts.length;i++){
+    const gain=pts[i].ele-pts[i-1].ele;
+    if(!inClimb&&gain>0.5){inClimb=true;startI=i-1;}
+    else if(inClimb&&(gain<-2||i===pts.length-1)){
+      const seg=pts.slice(startI,i);
+      const totalGain=seg[seg.length-1].ele-seg[0].ele;
+      const length=seg[seg.length-1].dist-seg[0].dist;
+      if(totalGain>15&&length>300){
+        climbs.push({
+          sd:seg[0].dist,
+          ed:seg[seg.length-1].dist,
+          gain:Math.round(totalGain),
+          len:Math.round(length),
+          grade:Math.round(totalGain/length*1000)/10,
+          top:Math.round(seg[seg.length-1].ele)
+        });
+      }
+      inClimb=false;
+    }
+  }
+  return climbs;
+}
+
+// ── Helpers ──
+function hav(lat1,lon1,lat2,lon2){
+  const R=6371000,dLat=(lat2-lat1)*Math.PI/180,dLon=(lon2-lon1)*Math.PI/180;
+  const a=Math.sin(dLat/2)**2+Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLon/2)**2;
+  return R*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
+}
+
+function gradeColor(g){
+  if(g<2)return'#47c47a';
+  if(g<5)return'#e8c547';
+  if(g<8)return'#e87d47';
+  return'#e85447';
+}
+
+// ── Draw ──
+function resize(){
+  const dpr=window.devicePixelRatio||1;
+  cv.width=cv.offsetWidth*dpr;
+  cv.height=cv.offsetHeight*dpr;
+  ctx.scale(dpr,dpr);
+  draw(curIdx);
+}
+
+function draw(ci){
+  const W=cv.offsetWidth,H=cv.offsetHeight;
+  ctx.clearRect(0,0,W,H);
+  if(!N)return;
+
+  const minE=Math.min(...ELES),maxE=Math.max(...ELES);
+  const px=32,py=8,pb=20;
+  const sw=W-px-8,sh=H-py-pb;
+  const sx=d=>(d/TOTAL)*sw+px;
+  const sy=e=>H-pb-(e-minE)/(maxE-minE+1)*sh;
+
+  // Climb highlights
+  CLIMBS.forEach(c=>{
+    ctx.fillStyle='rgba(232,197,71,0.07)';
+    ctx.fillRect(sx(c.sd),py,sx(c.ed)-sx(c.sd),sh);
+  });
+
+  // Fill
+  ctx.beginPath();
+  ctx.moveTo(sx(DISTS[0]),H-pb);
+  for(let i=0;i<N;i++) ctx.lineTo(sx(DISTS[i]),sy(ELES[i]));
+  ctx.lineTo(sx(DISTS[N-1]),H-pb);
+  ctx.closePath();
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'rgba(71,153,232,0.2)');
+  g.addColorStop(1,'rgba(71,153,232,0.02)');
+  ctx.fillStyle=g;ctx.fill();
+
+  // Colored line
+  for(let i=1;i<N;i++){
+    const dh=ELES[i]-ELES[i-1];
+    const dd=DISTS[i]-DISTS[i-1];
+    const grade=dd>0?(dh/dd*100):0;
+    ctx.beginPath();
+    ctx.moveTo(sx(DISTS[i-1]),sy(ELES[i-1]));
+    ctx.lineTo(sx(DISTS[i]),sy(ELES[i]));
+    ctx.strokeStyle=grade>0.5?gradeColor(grade):'#2a2a30';
+    ctx.lineWidth=2;ctx.lineJoin='round';ctx.stroke();
+  }
+
+  // Past overlay
+  if(ci>0){
+    ctx.beginPath();
+    ctx.moveTo(sx(DISTS[0]),H-pb);
+    for(let i=0;i<=ci;i++) ctx.lineTo(sx(DISTS[i]),sy(ELES[i]));
+    ctx.lineTo(sx(DISTS[ci]),H-pb);
+    ctx.closePath();
+    ctx.fillStyle='rgba(71,196,122,0.1)';ctx.fill();
+  }
+
+  // Climb peaks
+  CLIMBS.forEach(c=>{
+    const cx2=sx(c.ed),cy2=sy(c.top);
+    ctx.beginPath();
+    ctx.moveTo(cx2,cy2-9);ctx.lineTo(cx2-4,cy2-2);ctx.lineTo(cx2+4,cy2-2);
+    ctx.closePath();
+    ctx.fillStyle='rgba(232,197,71,0.8)';ctx.fill();
+  });
+
+  // Position dot
+  const cp=sx(DISTS[ci]),ce=sy(ELES[ci]);
+  ctx.beginPath();ctx.arc(cp,ce,7,0,Math.PI*2);ctx.fillStyle='#0d0d0f';ctx.fill();
+  ctx.beginPath();ctx.arc(cp,ce,5,0,Math.PI*2);ctx.fillStyle='#e85447';ctx.fill();
+  ctx.beginPath();ctx.moveTo(cp,ce+6);ctx.lineTo(cp,H-pb);
+  ctx.strokeStyle='rgba(232,84,71,0.25)';ctx.lineWidth=1;
+  ctx.setLineDash([3,3]);ctx.stroke();ctx.setLineDash([]);
+
+  // Y axis labels
+  ctx.fillStyle='#7a7870';ctx.font='9px monospace';ctx.textAlign='right';
+  ctx.fillText(Math.round(maxE),px-4,py+8);
+  ctx.fillText(Math.round(minE),px-4,H-pb-2);
+
+  // X axis
+  ctx.textAlign='left';ctx.fillText('0',px,H-4);
+  ctx.textAlign='right';ctx.fillText((TOTAL/1000).toFixed(0)+'km',W-4,H-4);
+}
+
+// ── Metrics ──
+function updateMetrics(ci){
+  if(!N)return;
+  const d=DISTS[ci],e=ELES[ci];
+
+  // Grade over last 80m
+  let grade=0;
+  for(let i=ci;i>0;i--){
+    if(d-DISTS[i]>80){grade=(e-ELES[i])/(d-DISTS[i])*100;break;}
+  }
+  set('m-grade',grade.toFixed(1),'%');
+  set('m-ele',Math.round(e),'m');
+  set('m-done',(d/1000).toFixed(1),'km');
+  set('m-left',((TOTAL-d)/1000).toFixed(1),'km');
+
+  document.getElementById('progress-fill').style.width=(d/TOTAL*100).toFixed(1)+'%';
+
+  // Current climb
+  const onClimb=CLIMBS.find(c=>d>=c.sd&&d<=c.ed);
+  const badge=document.getElementById('climb-badge');
+  if(onClimb){
+    const remain=Math.max(0,onClimb.top-e);
+    const distLeft=((onClimb.ed-d)/1000).toFixed(1);
+    document.getElementById('cb-text').textContent=
+      '+'+Math.round(remain)+'m · '+onClimb.grade+'% · '+distLeft+'km';
+    badge.classList.add('visible');
+    set('m-gain',Math.round(remain),'m');
+    set('m-peak',distLeft,'km');
+  }else{
+    badge.classList.remove('visible');
+    // Next climb
+    const nc=CLIMBS.find(c=>c.sd>d);
+    const nextEl=document.getElementById('next-climb');
+    if(nc){
+      const distToStart=((nc.sd-d)/1000).toFixed(1);
+      nextEl.innerHTML='▲ kopec za <span>'+distToStart+' km</span> · +'+nc.gain+'m · '+nc.grade+'%';
+      nextEl.classList.add('visible');
+      set('m-gain',nc.gain,'m');
+      set('m-peak',((nc.ed-d)/1000).toFixed(1),'km');
+    }else{
+      nextEl.classList.remove('visible');
+      set('m-gain','—','');
+      set('m-peak','—','');
+    }
+  }
+}
+
+function set(id,val,unit){
+  document.getElementById(id).innerHTML=val+'<span class="unt">'+unit+'</span>';
+}
+
+// ── GPS ──
+function nearest(lat,lon){
+  let best=curIdx,bestD=Infinity;
+  const from=Math.max(0,curIdx-100),to=Math.min(N-1,curIdx+100);
+  for(let i=from;i<=to;i++){
+    const d=hav(lat,lon,LATS[i],LONS[i]);
+    if(d<bestD){bestD=d;best=i;}
+  }
+  if(bestD>500){
+    for(let i=0;i<N;i++){
+      const d=hav(lat,lon,LATS[i],LONS[i]);
+      if(d<bestD){bestD=d;best=i;}
+    }
+  }
+  return best;
+}
+
+function toggleGPS(){
+  if(!gpsOn){
+    if(!navigator.geolocation){
+      document.getElementById('gps-btn').textContent='✗ GPS nedostupná';
+      document.getElementById('gps-btn').classList.add('err');return;
+    }
+    watchId=navigator.geolocation.watchPosition(pos=>{
+      const i=nearest(pos.coords.latitude,pos.coords.longitude);
+      curIdx=i;
+      draw(i);updateMetrics(i);
+      document.getElementById('gps-dot').classList.add('active');
+    },err=>{
+      document.getElementById('gps-btn').textContent='✗ GPS chyba — zkus znovu';
+      document.getElementById('gps-btn').classList.remove('on');
+      document.getElementById('gps-btn').classList.add('err');
+      gpsOn=false;
+    },{enableHighAccuracy:true,maximumAge:4000,timeout:15000});
+    gpsOn=true;
+    document.getElementById('gps-btn').textContent='⏹ Zastavit GPS';
+    document.getElementById('gps-btn').classList.add('on');
+  }else{
+    navigator.geolocation.clearWatch(watchId);
+    gpsOn=false;
+    document.getElementById('gps-dot').classList.remove('active');
+    document.getElementById('gps-btn').textContent='▶ Spustit GPS';
+    document.getElementById('gps-btn').classList.remove('on','err');
+  }
+}
+
+// ── Touch scrub (bez GPS) ──
+const wrap=document.getElementById('profile-wrap');
+let scrubbing=false;
+wrap.addEventListener('touchstart',e=>{if(!gpsOn){scrubbing=true;scrub(e.touches[0].clientX);}e.preventDefault();},{passive:false});
+wrap.addEventListener('touchmove',e=>{if(!gpsOn&&scrubbing)scrub(e.touches[0].clientX);e.preventDefault();},{passive:false});
+wrap.addEventListener('touchend',()=>scrubbing=false);
+wrap.addEventListener('click',e=>{if(!gpsOn)scrub(e.clientX);});
+
+function scrub(clientX){
+  const r=wrap.getBoundingClientRect();
+  const t=Math.max(0,Math.min(1,(clientX-r.left)/r.width));
+  const target=t*TOTAL;
+  let best=0;
+  for(let i=0;i<N;i++) if(Math.abs(DISTS[i]-target)<Math.abs(DISTS[best]-target)) best=i;
+  curIdx=best;draw(best);updateMetrics(best);
+}
+
+function loadAnother(){
+  if(gpsOn)toggleGPS();
+  LATS=[];LONS=[];ELES=[];DISTS=[];CLIMBS=[];TOTAL=0;N=0;curIdx=0;
+  document.getElementById('main').style.display='none';
+  document.getElementById('upload-screen').style.display='flex';
+  document.getElementById('route-name').textContent='Climb Profil';
+}
+
+window.addEventListener('resize',()=>{if(N)resize();});
+</script>
+</body>
+</html>
